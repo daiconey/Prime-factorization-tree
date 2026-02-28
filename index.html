@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>素因数分解ツリー</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* ノードのポップインアニメーション用 */
+        .node-group {
+            transform: scale(0);
+            transition: transform 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        
+        /* カスタムスクロールバー */
+        .scroll-container::-webkit-scrollbar {
+            height: 10px;
+            width: 10px;
+        }
+        .scroll-container::-webkit-scrollbar-track {
+            background: #f1f5f9;
+            border-radius: 6px;
+        }
+        .scroll-container::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 6px;
+        }
+        .scroll-container::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+
+        /* 結果テキストのフェードイン */
+        .fade-in {
+            animation: fadeIn 1s ease-in-out forwards;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+    </style>
+</head>
+<body class="bg-gray-50 min-h-screen font-sans text-slate-800">
+
+<canvas id="confettiCanvas" class="fixed inset-0 pointer-events-none z-50"></canvas>
+
+<div class="max-w-5xl mx-auto p-6">
+    <!-- ヘッダー -->
+    <header class="text-center mb-10 mt-8">
+        <h1 class="text-4xl md:text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-blue-600 to-emerald-500 mb-4">
+            素因数分解ツリー
+        </h1>
+        <p class="text-slate-500 text-lg">
+            入力した数字が、アニメーションで枝分かれして素数まで分解される様子を可視化します。
+        </p>
+    </header>
+
+    <!-- 入力エリア -->
+    <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100 flex flex-col md:flex-row gap-4 justify-center items-center mb-8">
+        <div class="w-full md:w-auto">
+            <input 
+                type="number" 
+                id="numberInput" 
+                min="2" 
+                max="9007199254740881" 
+                placeholder="例: 2024"
+                class="w-full md:w-64 px-5 py-3 rounded-xl border-2 border-slate-200 focus:border-blue-500 focus:ring-4 focus:ring-blue-500/20 outline-none transition-all text-xl font-medium text-center shadow-inner"
+                onkeypress="if(event.key === 'Enter') startFactorization()"
+            >
+        </div>
+        <button 
+            id="actionButton"
+            onclick="startFactorization()"
+            class="w-full md:w-auto px-8 py-3 bg-gradient-to-r from-blue-600 to-blue-500 hover:from-blue-700 hover:to-blue-600 text-white font-bold rounded-xl shadow-md hover:shadow-lg transform hover:-translate-y-0.5 transition-all text-lg flex items-center justify-center gap-2"
+        >
+            <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>
+            分解する
+        </button>
+    </div>
+
+    <!-- ステータス・結果表示 -->
+    <div id="statusMessage" class="text-center h-8 mb-4 font-bold text-lg text-slate-600"></div>
+
+    <!-- ツリー描画エリア -->
+    <div class="bg-white rounded-3xl shadow-sm border border-slate-200 overflow-hidden relative">
+        <div id="treeContainer" class="scroll-container w-full overflow-auto p-8" style="min-h: 400px; max-height: 70vh;">
+            <svg id="treeSvg" class="mx-auto block"></svg>
+        </div>
+    </div>
+
+    <!-- 最終結果の式 -->
+    <div id="equationResult" class="hidden mt-8 text-center text-3xl font-bold text-slate-700 bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+        <!-- JSで式を挿入 -->
+    </div>
+
+    <!-- 数学トリビア・豆知識カード -->
+    <div id="triviaCard" class="hidden mt-6 bg-gradient-to-br from-indigo-50 to-blue-50 p-6 rounded-2xl shadow-sm border border-indigo-100 text-left">
+        <h3 class="text-indigo-800 font-bold flex items-center gap-2 mb-3 text-xl">
+            <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></svg>
+            数学トリビア発見！
+        </h3>
+        <p id="triviaText" class="text-slate-700 leading-relaxed text-lg"></p>
+    </div>
+</div>
+
+<script>
+    let currentAnimId = 0; // アニメーションのキャンセル用ID
+    const svg = document.getElementById('treeSvg');
+    const container = document.getElementById('treeContainer');
+    const statusMsg = document.getElementById('statusMessage');
+    const eqResult = document.getElementById('equationResult');
+    const triviaCard = document.getElementById('triviaCard');
+    const triviaText = document.getElementById('triviaText');
+    const btn = document.getElementById('actionButton');
+
+    // --- コア論理: 素因数分解とツリーの構築 ---
+
+    // 高速な試し割り法で素因数を配列として取得
+    function getPrimeFactors(n) {
+        let factors = [];
+        let d = 2;
+        while (n >= d * d) {
+            if (n % d === 0) {
+                factors.push(d);
+                n /= d;
+            } else {
+                d += (d === 2) ? 1 : 2;
+            }
+        }
+        if (n > 1) factors.push(n);
+        return factors;
+    }
+
+    // 素因数の配列から、左右の値がなるべく均等になる美しいバイナリツリーを構築
+    function buildBalancedTree(factors) {
+        if (factors.length === 1) {
+            return { value: factors[0], isPrime: true, children: null };
+        }
+        
+        // 降順にソートして大きい数から振り分ける
+        factors.sort((a, b) => b - a);
+        let left = [];
+        let right = [];
+        let leftProd = 1;
+        let rightProd = 1;
+
+        for (let f of factors) {
+            if (leftProd <= rightProd) {
+                left.push(f);
+                leftProd *= f;
+            } else {
+                right.push(f);
+                rightProd *= f;
+            }
+        }
+
+        return {
+            value: leftProd * rightProd,
+            isPrime: false,
+            children: [
+                buildBalancedTree(left),
+                buildBalancedTree(right)
+            ]
+        };
+    }
+
+    // 最終的な数式文字列(HTML)を生成 (例: 2^3 × 5)
+    function generateEquationHTML(n, factors) {
+        let counts = {};
+        for (let f of factors) {
+            counts[f] = (counts[f] || 0) + 1;
+        }
+        let parts = [];
+        for (let p in counts) {
+            if (counts[p] > 1) {
+                parts.push(`${p}<sup class="text-xl text-emerald-600">${counts[p]}</sup>`);
+            } else {
+                parts.push(`${p}`);
+            }
+        }
+        return `<span class="text-blue-600">${n}</span> = ${parts.join(" <span class='text-slate-400 mx-1'>×</span> ")}`;
+    }
+
+    // ツリーの座標を計算
+    function calculateLayout(node) {
+        let leafCount = 0;
+        let maxDepth = 0;
+        const xSpacing = 90;
+        const ySpacing = 100;
+        
+        function assignCoords(n, depth = 0) {
+            maxDepth = Math.max(maxDepth, depth);
+            n.y = depth * ySpacing + 50; // top padding
+            
+            if (!n.children) {
+                n.x = leafCount * xSpacing + 50; // left padding
+                leafCount++;
+            } else {
+                assignCoords(n.children[0], depth + 1);
+                assignCoords(n.children[1], depth + 1);
+                n.x = (n.children[0].x + n.children[1].x) / 2;
+            }
+        }
+        
+        assignCoords(node);
+        return {
+            width: leafCount * xSpacing + 100,
+            height: maxDepth * ySpacing + 100
+        };
+    }
+
+    // --- UIと描画系 ---
+
+    async function startFactorization() {
+        const inputVal = document.getElementById('numberInput').value;
+        const n = parseInt(inputVal, 10);
+
+        if (isNaN(n) || n < 2) {
+            statusMsg.innerHTML = '<span class="text-red-500">2以上の整数を入力してください。</span>';
+            return;
+        }
+        if (n > Number.MAX_SAFE_INTEGER) {
+            statusMsg.innerHTML = '<span class="text-red-500">数字が大きすぎます。より小さな数を入力してください。</span>';
+            return;
+        }
+
+        // 状態リセット
+        currentAnimId++;
+        const animId = currentAnimId;
+        svg.innerHTML = '';
+        eqResult.classList.add('hidden');
+        eqResult.classList.remove('fade-in');
+        eqResult.innerHTML = '';
+        triviaCard.classList.add('hidden');
+        triviaCard.classList.remove('fade-in');
+        btn.disabled = true;
+        btn.classList.add('opacity-70', 'cursor-not-allowed');
+        statusMsg.innerHTML = '<span class="animate-pulse text-blue-500">計算中...</span>';
+
+        // UIレンダリングを優先するための微小ディレイ
+        await new Promise(r => setTimeout(r, 50));
+
+        // 計算
+        const factors = getPrimeFactors(n);
+        const isPrime = factors.length === 1 && factors[0] === n;
+        
+        const tree = buildBalancedTree(factors);
+        const layoutSize = calculateLayout(tree);
+
+        // SVGのサイズ調整とセンタリング
+        // コンテナの幅よりツリーが小さい場合はSVG自体の中央配置で対応できるよう、幅を適切に設定
+        const containerWidth = container.clientWidth - 64; // padding分を引く
+        const finalWidth = Math.max(layoutSize.width, containerWidth);
+        
+        svg.setAttribute('width', finalWidth);
+        svg.setAttribute('height', layoutSize.height);
+        
+        // ツリーをSVGの中央に寄せるためのオフセット
+        const xOffset = Math.max(0, (finalWidth - layoutSize.width) / 2);
+        
+        // 全体を囲むグループを作成して中央寄せを適用
+        const mainGroup = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        mainGroup.setAttribute("transform", `translate(${xOffset}, 0)`);
+        svg.appendChild(mainGroup);
+
+        if (isPrime) {
+            statusMsg.innerHTML = `<span class="text-emerald-500 text-2xl">${n} は素数です！</span>`;
+        } else {
+            statusMsg.innerHTML = `<span class="text-blue-500">アニメーション再生中...</span>`;
+        }
+
+        // アニメーション描画の開始 (ルートノードを描画してから再帰)
+        drawNode(tree, mainGroup);
+        await new Promise(r => setTimeout(r, 600)); // ルート描画後の待機
+        
+        await animateTreeLinesAndNodes(tree, mainGroup, animId);
+
+        if (animId !== currentAnimId) return; // キャンセル確認
+
+        // 完了処理
+        btn.disabled = false;
+        btn.classList.remove('opacity-70', 'cursor-not-allowed');
+        
+        // トリビアの取得
+        const trivia = getTrivia(n, factors);
+        triviaText.innerHTML = trivia;
+
+        if (!isPrime) {
+            statusMsg.innerHTML = `<span class="text-emerald-600 font-bold">分解完了！</span>`;
+            eqResult.innerHTML = generateEquationHTML(n, factors);
+            eqResult.classList.remove('hidden');
+            triviaCard.classList.remove('hidden');
+            
+            // 紙吹雪エフェクト
+            fireConfetti();
+
+            // 少し遅らせてフェードインアニメーションを追加
+            requestAnimationFrame(() => {
+                eqResult.classList.add('fade-in');
+                triviaCard.classList.add('fade-in');
+            });
+        } else {
+            // 素数の場合もトリビアと紙吹雪を出す
+            triviaCard.classList.remove('hidden');
+            fireConfetti();
+            requestAnimationFrame(() => {
+                triviaCard.classList.add('fade-in');
+            });
+        }
+    }
+
+    async function animateTreeLinesAndNodes(node, svgGroup, animId) {
+        if (!node.children) return;
+        if (currentAnimId !== animId) return;
+
+        const lines = [];
+        
+        // 1. まず子ノードへの線を引く準備
+        for (let child of node.children) {
+            const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
+            line.setAttribute("x1", node.x);
+            line.setAttribute("y1", node.y);
+            line.setAttribute("x2", child.x);
+            line.setAttribute("y2", child.y);
+            line.setAttribute("stroke", "#cbd5e1"); // slate-300
+            line.setAttribute("stroke-width", "3");
+            line.setAttribute("stroke-linecap", "round");
+
+            // 長さを計算してDashのセットアップ
+            const length = Math.hypot(child.x - node.x, child.y - node.y);
+            line.setAttribute("stroke-dasharray", length);
+            line.setAttribute("stroke-dashoffset", length);
+            line.style.transition = "stroke-dashoffset 0.4s ease-in-out";
+
+            // ノードの下に潜り込ませるために最初に追加
+            svgGroup.insertBefore(line, svgGroup.firstChild);
+            lines.push(line);
+        }
+
+        // 2. 線の描画アニメーション開始
+        await new Promise(r => setTimeout(r, 50)); // DOM反映待ち
+        if (currentAnimId !== animId) return;
+        
+        lines.forEach(l => l.setAttribute("stroke-dashoffset", "0"));
+        
+        await new Promise(r => setTimeout(r, 400)); // 線が伸び切るのを待つ
+        if (currentAnimId !== animId) return;
+
+        // 3. 子ノードを描画 (ポップイン)
+        for (let child of node.children) {
+            drawNode(child, svgGroup);
+        }
+
+        await new Promise(r => setTimeout(r, 200)); // ノードが出現した後の間
+
+        // 4. さらに下層を「同時に」アニメーション開始
+        await Promise.all(node.children.map(c => animateTreeLinesAndNodes(c, svgGroup, animId)));
+    }
+
+    // ノード（円とテキスト）を描画する関数
+    function drawNode(node, svgGroup) {
+        const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
+        g.setAttribute("class", "node-group");
+        g.style.transformOrigin = `${node.x}px ${node.y}px`;
+
+        // 文字数に応じてフォントサイズと円の半径を微調整
+        const valStr = node.value.toString();
+        let fontSize = 16;
+        let radius = 32;
+        if (valStr.length > 5) { fontSize = 12; radius = 36; }
+        else if (valStr.length > 3) { fontSize = 14; radius = 34; }
+
+        const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+        circle.setAttribute("cx", node.x);
+        circle.setAttribute("cy", node.y);
+        circle.setAttribute("r", radius);
+        
+        // 素数はエメラルドグリーン、合成数はブルー
+        const fillCol = node.isPrime ? "#10b981" : "#3b82f6";
+        circle.setAttribute("fill", fillCol);
+        circle.setAttribute("stroke", "#ffffff");
+        circle.setAttribute("stroke-width", "4");
+
+        // 素数の場合は少し影をつける
+        if (node.isPrime) {
+            circle.setAttribute("filter", "drop-shadow(0 4px 6px rgba(16, 185, 129, 0.4))");
+        } else {
+            circle.setAttribute("filter", "drop-shadow(0 2px 4px rgba(59, 130, 246, 0.3))");
+        }
+
+        const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        text.setAttribute("x", node.x);
+        text.setAttribute("y", node.y);
+        text.setAttribute("dy", "0.35em"); // 垂直中央揃えの微調整
+        text.setAttribute("text-anchor", "middle");
+        text.setAttribute("fill", "white");
+        text.setAttribute("font-size", `${fontSize}px`);
+        text.setAttribute("font-weight", "bold");
+        text.textContent = valStr;
+
+        g.appendChild(circle);
+        g.appendChild(text);
+        svgGroup.appendChild(g);
+
+        // CSSアニメーションをトリガー
+        requestAnimationFrame(() => {
+            g.style.transform = "scale(1)";
+        });
+    }
+
+    // --- 高校生向けの工夫: 豆知識とエフェクト ---
+
+    // 数字にまつわる豆知識を返す関数
+    function getTrivia(n, factors) {
+        if (n === 2026) return "2026年！この年は 2 × 7 × 17<sup class='text-sm'>2</sup> と分解されます。今年や来年の年号を入れてみると面白い発見があるかも？";
+        
+        if (factors.length === 1 && factors[0] === n) {
+            return `<strong class="text-indigo-600">孤高の存在、「素数」です！</strong><br>現代のインターネット（LINEやネットショッピング）を守る「RSA暗号」は、ものすごく巨大な素数を利用して作られています。素数は情報化社会の守り神なのです。`;
+        }
+        
+        if (factors.length === 2 && factors[0] !== factors[1]) {
+            return `<strong class="text-indigo-600">2つの異なる素数の掛け算（半素数）ですね！</strong><br>実は、巨大な半素数を素因数分解するのは現在のスーパーコンピュータでも非常に難しく、この「分解の計算コストの高さ」がパスワードなどを守る暗号技術のベースになっています。`;
+        }
+
+        let isPowerOf2 = true;
+        for (let f of factors) if (f !== 2) isPowerOf2 = false;
+        if (isPowerOf2) {
+            return `<strong class="text-indigo-600">すべて 2 で構成される「2の累乗」です！</strong><br>コンピュータの世界（2進数）では最もキリが良い数字。スマホの容量やゲームのメモリ（${n}GBや${n}MBなど）でよく見かける数字ですね。`;
+        }
+
+        const perfectNumbers = [6, 28, 496, 8128, 33550336];
+        if (perfectNumbers.includes(n)) {
+            return `<strong class="text-indigo-600">出ました！神秘の数字「完全数」です！</strong><br>自分自身以外の約数をすべて足すと、元の数に戻る特別な数です。古代ギリシャの数学者ピタゴラスも、この美しさに魅了されたと言われています。`;
+        }
+
+        let isSquare = true;
+        let counts = {};
+        for (let f of factors) counts[f] = (counts[f] || 0) + 1;
+        for (let key in counts) {
+            if (counts[key] % 2 !== 0) isSquare = false;
+        }
+        if (isSquare) {
+            return `<strong class="text-indigo-600">同じ数を2回掛けた「平方数」ですね！</strong><br>ブロックを並べると、綺麗な正方形を作ることができる数です。ルート（√）をつけると綺麗な整数になります。`;
+        }
+        
+        if (factors.length >= 7) {
+            return `<strong class="text-indigo-600">たくさんの「数の原子（素数）」から構成されていますね！</strong><br>どんな複雑な数でも、必ずただ1通りの素数の組み合わせに分解できます。これを「算術の基本定理」と呼びます。`;
+        }
+
+        return `素因数分解は、数をこれ以上分けられない「数の原子」に分解する作業です。<br>高校数学Aの「整数の性質」でも大活躍する、数学の美しいパズルゲームのようなものです。色々な数字を試してみましょう！`;
+    }
+
+    // 紙吹雪エフェクト (Canvas)
+    const confettiCanvas = document.getElementById('confettiCanvas');
+    const ctx = confettiCanvas.getContext('2d');
+    let confettiParticles = [];
+    let confettiAnimFrame;
+
+    function resizeCanvas() {
+        confettiCanvas.width = window.innerWidth;
+        confettiCanvas.height = window.innerHeight;
+    }
+    window.addEventListener('resize', resizeCanvas);
+    resizeCanvas();
+
+    function fireConfetti() {
+        confettiParticles = [];
+        const colors = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
+        for (let i = 0; i < 150; i++) {
+            confettiParticles.push({
+                x: window.innerWidth / 2,
+                y: window.innerHeight / 2,
+                r: Math.random() * 6 + 4,
+                dx: Math.random() * 30 - 15,
+                dy: Math.random() * -20 - 10,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                tilt: Math.floor(Math.random() * 10) - 10,
+                tiltAngleInc: (Math.random() * 0.07) + 0.05,
+                tiltAngle: 0
+            });
+        }
+        cancelAnimationFrame(confettiAnimFrame);
+        renderConfetti();
+    }
+
+    function renderConfetti() {
+        ctx.clearRect(0, 0, confettiCanvas.width, confettiCanvas.height);
+        let active = false;
+        for (let i = 0; i < confettiParticles.length; i++) {
+            let p = confettiParticles[i];
+            p.tiltAngle += p.tiltAngleInc;
+            p.y += (Math.cos(p.tiltAngle) + 1 + p.r / 2) / 2;
+            p.x += Math.sin(p.tiltAngle) * 2;
+            p.dy += 0.4; // 重力
+            p.x += p.dx;
+            p.y += p.dy;
+            
+            if (p.y <= confettiCanvas.height) active = true;
+
+            ctx.beginPath();
+            ctx.lineWidth = p.r;
+            ctx.strokeStyle = p.color;
+            ctx.moveTo(p.x + p.tilt + p.r, p.y);
+            ctx.lineTo(p.x + p.tilt, p.y + p.tilt + p.r);
+            ctx.stroke();
+        }
+        if (active) confettiAnimFrame = requestAnimationFrame(renderConfetti);
+    }
+
+</script>
+</body>
+</html>
